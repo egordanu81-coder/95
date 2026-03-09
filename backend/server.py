@@ -4250,7 +4250,7 @@ def _build_backtest_configs() -> List[Dict]:
 
 
 BACKTEST_CONFIGS = _build_backtest_configs()
-# Total configs: ~677 (partial 250 + full 280 + pullback 12 + mtf 135) × signal thresholds 2.5/2.8/3.0/3.5/4.0
+# Total configs: ~677 + sniper configs
 
 BACKTEST_CONFIGS_LEGACY = [
     # ── Partial TP – PRIMARY FOCUS (TP1=SL×1 ATR, TP2=tp×ATR) ──
@@ -4452,6 +4452,8 @@ async def run_backtest_optimize(symbol: str, months: int = 6) -> Dict:
             await asyncio.sleep(0)
             # V4.3: Update progress
             optimization_cache["configs_scanned"] = idx_cfg
+            # V4.4: Broadcast progress via WebSocket
+            await broadcast_opt_progress()
         try:
             use_mtf = cfg.get("mtf", False)
             if use_mtf and all(x is None for x in mtf_trend_1h):
@@ -5007,6 +5009,23 @@ async def run_backtest(symbol: str, days: int = 30, confidence_threshold: float 
             # ADX trend strength: skip weak / ranging markets
             if adx is not None and adx < adx_min:
                 continue
+
+            # V4.4: EMA 50/200 Fan Detection — requires clear trend separation
+            _ema_fan_bullish = False
+            _ema_fan_bearish = False
+            if ema50 and ema200:
+                ema_fan_pct = (ema50 - ema200) / ema200 * 100
+                if ema_fan_pct > 0.5 and current_price > ema50:
+                    _ema_fan_bullish = True
+                elif ema_fan_pct < -0.5 and current_price < ema50:
+                    _ema_fan_bearish = True
+            
+            # V4.4: Choppy Market Rejection — use ADX slope + BB squeeze
+            _choppy_market = False
+            if adx is not None and i >= 10:
+                adx_prev = pre_adx[i - 6]
+                if adx_prev is not None and adx < 22 and adx <= adx_prev:
+                    _choppy_market = True  # ADX declining below 22 = choppy
             
             # RSI safety: avoid extreme overbought/oversold entries
             rsi_long_ok  = rsi < 70
@@ -5090,19 +5109,58 @@ async def run_backtest(symbol: str, days: int = 30, confidence_threshold: float 
                     if body > 0 and body_pct >= 0.35: bullish_signals += 1.0
                     elif body < 0 and body_pct >= 0.35: bearish_signals += 1.0
 
-            # V4.2: VPVR Scoring — HVN boost (+1.0), LVN penalty (-1.0)
+            # V4.2+V4.4: VPVR Scoring — HVN boost, LVN penalty, POC dip entry boost
             _near_hvn_flag = False
             _near_lvn_flag = False
+            _near_poc_flag = False
+            _poc_dip_entry = False
             if _vpvr and _vpvr.get("bin_size", 0) > 0:
                 _prox = current_price * 0.005  # 0.5% proximity window
                 _near_hvn_flag = any(abs(current_price - lvl) <= _prox for lvl in _vpvr.get("hvn", []))
                 _near_lvn_flag = any(abs(current_price - lvl) <= _prox for lvl in _vpvr.get("lvn", []))
+                # V4.4: POC proximity check — price dipping into POC is high-liquidity entry
+                poc = _vpvr.get("poc")
+                if poc and poc > 0:
+                    poc_dist_pct = abs(current_price - poc) / poc * 100
+                    _near_poc_flag = poc_dist_pct <= 0.8
+                    # POC dip: price was above POC, dipped to it, now recovering (LONG setup)
+                    if _near_poc_flag and i >= 3:
+                        prev_above_poc = all_closes[i - 3] > poc and all_closes[i - 2] > poc
+                        current_at_poc = poc_dist_pct <= 0.5
+                        if prev_above_poc and current_at_poc:
+                            _poc_dip_entry = True
+                
                 if _near_hvn_flag and not _near_lvn_flag:
                     bullish_signals += 1.0  # HVN: high-activity zone, signals more reliable
                     bearish_signals += 1.0
                 elif _near_lvn_flag and not _near_hvn_flag:
                     bullish_signals -= 1.0  # LVN: vacuum zone, entries risky
                     bearish_signals -= 1.0
+                
+                # V4.4: POC dip gives strong entry bonus
+                if _poc_dip_entry:
+                    bullish_signals += 1.5
+                elif _near_poc_flag:
+                    bullish_signals += 0.5
+                    bearish_signals += 0.5
+
+            # V4.4: Swing Low/High Proximity — entry near swing extremes
+            _near_swing_low = False
+            _near_swing_high = False
+            if i >= 20:
+                recent_lows = all_lows[i - 20:i]
+                recent_highs = all_highs[i - 20:i]
+                swing_low = min(recent_lows)
+                swing_high = max(recent_highs)
+                swing_range = swing_high - swing_low if swing_high > swing_low else 1
+                low_prox = (current_price - swing_low) / swing_range
+                high_prox = (swing_high - current_price) / swing_range
+                if low_prox <= 0.15:  # Within bottom 15% of range
+                    _near_swing_low = True
+                    bullish_signals += 1.0  # Buying near swing low = value entry
+                if high_prox <= 0.15:  # Within top 15% of range
+                    _near_swing_high = True
+                    bearish_signals += 1.0  # Selling near swing high = value entry
 
             # EMA 200 HARD rule - only trade with macro trend
             ema200_long_ok  = (ema200 is None) or (current_price > ema200)
@@ -5143,16 +5201,31 @@ async def run_backtest(symbol: str, days: int = 30, confidence_threshold: float 
             # Determine signal
             signal = None
             confidence_bt = 5.0
+            
+            # V4.4: Require EMA fan OR strong ADX for trend confirmation
+            _trend_confirmed_long  = _ema_fan_bullish or (adx is not None and adx >= 28)
+            _trend_confirmed_short = _ema_fan_bearish or (adx is not None and adx >= 28)
+            
             if (bullish_signals >= _effective_threshold and ema_bullish and ema200_long_ok
                     and vol_ok and pullback_ok and rsi_long_ok and mtf_long_ok and ema20_rising
-                    and not _near_pool_flag):
+                    and not _near_pool_flag and not _choppy_market
+                    and _trend_confirmed_long):
                 signal = "LONG"
-                confidence_bt = min(10, 5 + bullish_signals * 0.5)
+                # V4.4: Bonus confidence for POC dip + swing low entries
+                bonus = 0
+                if _poc_dip_entry: bonus += 0.5
+                if _near_swing_low: bonus += 0.3
+                if _ema_fan_bullish: bonus += 0.2
+                confidence_bt = min(10, 5 + bullish_signals * 0.5 + bonus)
             elif (bearish_signals >= _effective_threshold and ema_bearish and ema200_short_ok
                     and vol_ok and pullback_ok and rsi_short_ok and mtf_short_ok and ema20_falling
-                    and not _near_pool_flag):
+                    and not _near_pool_flag and not _choppy_market
+                    and _trend_confirmed_short):
                 signal = "SHORT"
-                confidence_bt = min(10, 5 + bearish_signals * 0.5)
+                bonus = 0
+                if _near_swing_high: bonus += 0.3
+                if _ema_fan_bearish: bonus += 0.2
+                confidence_bt = min(10, 5 + bearish_signals * 0.5 + bonus)
             
             if signal and confidence_bt >= confidence_threshold:
                 entry = apply_slippage(current_price, signal, True)
@@ -5881,6 +5954,42 @@ async def get_strategy_leaderboard():
         group_bests = optimization_cache.get("group_bests", {}).get(sym, {})
         window_results = cfg.get("window_results", [])
 
+        # V4.4: Live vs Backtest deviation — compare paper trading performance with backtest expectations
+        live_trades = await db.paper_positions.find(
+            {"symbol": sym, "status": "closed"}, {"_id": 0, "pnl": 1, "pnl_pct": 1, "closed_at": 1}
+        ).sort("closed_at", -1).limit(30).to_list(30)
+
+        live_wr = 0
+        live_pf = 0
+        live_deviation = 0
+        sparkline_data = []
+        if live_trades:
+            live_wins = sum(1 for t in live_trades if t.get("pnl", 0) > 0)
+            live_wr = round(live_wins / len(live_trades) * 100, 1)
+            live_profit = sum(t.get("pnl", 0) for t in live_trades if t.get("pnl", 0) > 0)
+            live_loss = abs(sum(t.get("pnl", 0) for t in live_trades if t.get("pnl", 0) <= 0))
+            live_pf = round(live_profit / live_loss, 2) if live_loss > 0 else 0
+            # Deviation: how far live performance deviates from backtest
+            if wr > 0:
+                live_deviation = round(live_wr - wr, 1)  # positive = outperforming
+            # Sparkline: cumulative P/L of last 30 trades
+            cum_pl = 0
+            for t in reversed(live_trades):
+                cum_pl += t.get("pnl", 0)
+                sparkline_data.append(round(cum_pl, 2))
+        
+        # V4.4: Dynamic reliability adjustment based on 30-day trend
+        trend_adjustment = 0
+        if sparkline_data and len(sparkline_data) >= 5:
+            recent_trend = sparkline_data[-1] - sparkline_data[max(0, len(sparkline_data) - 5)]
+            if recent_trend < 0:
+                # Degrading performance: reduce reliability by up to 10 points
+                trend_adjustment = max(-10, recent_trend / 5)
+            elif recent_trend > 0:
+                trend_adjustment = min(5, recent_trend / 10)
+        
+        adjusted_reliability = round(max(0, reliability + trend_adjustment), 1)
+
         leaderboard.append({
             "rank": 0, "symbol": sym,
             "status": "ROBUST" if is_robust else f"{wp}/3",
@@ -5892,7 +6001,9 @@ async def get_strategy_leaderboard():
             "total_pl": round(total_pl, 2),
             "windows_passed": wp,
             "is_robust": is_robust,
-            "reliability_score": reliability,
+            "reliability_score": adjusted_reliability,
+            "base_reliability": reliability,
+            "trend_adjustment": round(trend_adjustment, 1),
             "config_name": cfg.get("config_name", "—"),
             "timeframe": "1H",
             "mode": cfg.get("mode", "partial"),
@@ -5902,6 +6013,11 @@ async def get_strategy_leaderboard():
             "failure_analysis_reason": cfg.get("failure_analysis_reason", ""),
             "window_results": window_results,
             "group_bests": {k: v.get("config_name", "—") if v else "—" for k, v in group_bests.items()},
+            # V4.4: Live vs Backtest
+            "live_win_rate": live_wr,
+            "live_profit_factor": live_pf,
+            "live_deviation": live_deviation,
+            "sparkline": sparkline_data,
         })
 
     # Sort by reliability_score descending
@@ -7624,6 +7740,99 @@ async def websocket_prices(websocket: WebSocket):
         logger.error(f"WebSocket error: {e}")
         ws_manager.disconnect(websocket)
 
+
+# V4.4: WebSocket for optimization progress & signals (zero-latency)
+_opt_ws_connections: List[WebSocket] = []
+
+@app.websocket("/ws/optimization")
+async def websocket_optimization(websocket: WebSocket):
+    """V4.4: Real-time optimization progress, ROBUST discoveries, and leaderboard updates."""
+    await websocket.accept()
+    _opt_ws_connections.append(websocket)
+    logger.info(f"[WS-OPT] Client connected. Total: {len(_opt_ws_connections)}")
+    try:
+        # Send current state immediately
+        await websocket.send_json({
+            "type": "opt_progress",
+            "data": {
+                "is_running": optimization_cache.get("is_running", False),
+                "current_symbol": optimization_cache.get("current_symbol"),
+                "configs_scanned": optimization_cache.get("configs_scanned", 0),
+                "total_configs": optimization_cache.get("total_configs", 0),
+                "symbols_completed": optimization_cache.get("symbols_completed", []),
+                "symbols_total": OPTIMIZATION_SYMBOLS,
+                "progress_pct": 0,
+                "run_count": optimization_cache.get("run_count", 0),
+            }
+        })
+        while True:
+            # Keep connection alive, wait for client messages (ping)
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        if websocket in _opt_ws_connections:
+            _opt_ws_connections.remove(websocket)
+        logger.info(f"[WS-OPT] Client disconnected. Total: {len(_opt_ws_connections)}")
+    except Exception as e:
+        if websocket in _opt_ws_connections:
+            _opt_ws_connections.remove(websocket)
+        logger.error(f"[WS-OPT] Error: {e}")
+
+
+async def broadcast_opt_progress():
+    """V4.4: Broadcast current optimization progress to all connected WS clients."""
+    if not _opt_ws_connections:
+        return
+    done_count = len(optimization_cache.get("symbols_completed", []))
+    total_s = len(OPTIMIZATION_SYMBOLS)
+    scanned = optimization_cache.get("configs_scanned", 0)
+    total_c = max(optimization_cache.get("total_configs", 1), 1)
+    pct = ((done_count + scanned / total_c) / total_s) * 100
+
+    msg = {
+        "type": "opt_progress",
+        "data": {
+            "is_running": optimization_cache.get("is_running", False),
+            "current_symbol": optimization_cache.get("current_symbol"),
+            "configs_scanned": scanned,
+            "total_configs": total_c,
+            "symbols_completed": optimization_cache.get("symbols_completed", []),
+            "symbols_total": OPTIMIZATION_SYMBOLS,
+            "progress_pct": round(pct, 1),
+            "run_count": optimization_cache.get("run_count", 0),
+        }
+    }
+    for ws in _opt_ws_connections[:]:
+        try:
+            await ws.send_json(msg)
+        except:
+            if ws in _opt_ws_connections:
+                _opt_ws_connections.remove(ws)
+
+
+async def broadcast_robust_discovery(symbol: str, config: Dict):
+    """V4.4: Broadcast ROBUST 3/3 discovery to all WS clients for sound notification."""
+    if not _opt_ws_connections:
+        return
+    msg = {
+        "type": "robust_discovery",
+        "data": {
+            "symbol": symbol,
+            "win_rate": config.get("win_rate", 0),
+            "profit_factor": config.get("profit_factor", 0),
+            "config_name": config.get("config_name", ""),
+            "reliability_score": config.get("reliability_score", 0),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    }
+    for ws in _opt_ws_connections[:]:
+        try:
+            await ws.send_json(msg)
+        except:
+            if ws in _opt_ws_connections:
+                _opt_ws_connections.remove(ws)
+
 # Background Tasks
 async def paper_trading_loop():
     """Background loop for paper trading with advanced features"""
@@ -7723,6 +7932,7 @@ async def startup_optimization_task():
                 optimization_cache["symbols_completed"].append(sym)
                 if is_robust:
                     await send_robust_alert(sym, best)
+                    await broadcast_robust_discovery(sym, best)
             except Exception as e:
                 logger.error(f"[OPTIMIZE-STARTUP] {sym} error: {e}")
                 optimization_cache["symbols_completed"].append(sym)
@@ -7732,6 +7942,7 @@ async def startup_optimization_task():
     finally:
         optimization_cache["is_running"] = False
         optimization_cache["current_symbol"] = None
+        await broadcast_opt_progress()
 
 async def periodic_optimization_loop():
     """V4.3: Walk-Forward — run full optimization every 24 hours for all symbols"""
@@ -7768,6 +7979,7 @@ async def periodic_optimization_loop():
                         optimization_cache["symbols_completed"].append(sym)
                         if is_robust:
                             await send_robust_alert(sym, best)
+                            await broadcast_robust_discovery(sym, best)
                     except Exception as e:
                         logger.error(f"[OPTIMIZE-24H] {sym} error: {e}")
                         optimization_cache["symbols_completed"].append(sym)
@@ -7777,6 +7989,7 @@ async def periodic_optimization_loop():
             finally:
                 optimization_cache["is_running"] = False
                 optimization_cache["current_symbol"] = None
+                await broadcast_opt_progress()
         except Exception as e:
             logger.error(f"[OPTIMIZE] Periodic loop error: {e}")
             optimization_cache["is_running"] = False

@@ -116,17 +116,58 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, []);
 
-  // V4.3: Fetch optimization progress
+  // V4.4: WebSocket for optimization progress (zero latency) with polling fallback
   useEffect(() => {
-    const fetchProgress = async () => {
+    const wsUrl = process.env.REACT_APP_BACKEND_URL?.replace("https://", "wss://").replace("http://", "ws://");
+    let ws = null;
+    let pollInterval = null;
+    let reconnectTimeout = null;
+
+    const connectWs = () => {
+      if (!wsUrl) return startPolling();
       try {
-        const res = await axios.get(`${API}/analytics/optimization-progress`);
-        setOptProgress(res.data);
-      } catch (e) { /* silent */ }
+        ws = new WebSocket(`${wsUrl}/ws/optimization`);
+        ws.onopen = () => {
+          // WS connected — stop polling
+          if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+          const ping = setInterval(() => {
+            if (ws?.readyState === WebSocket.OPEN) ws.send("ping");
+          }, 15000);
+          ws._ping = ping;
+        };
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "opt_progress") setOptProgress(msg.data);
+          } catch (e) { /* parse error */ }
+        };
+        ws.onclose = () => {
+          if (ws?._ping) clearInterval(ws._ping);
+          startPolling();
+          reconnectTimeout = setTimeout(connectWs, 10000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch (e) { startPolling(); }
     };
-    fetchProgress();
-    const interval = setInterval(fetchProgress, 5000);
-    return () => clearInterval(interval);
+
+    const startPolling = () => {
+      if (pollInterval) return;
+      const fetchProgress = async () => {
+        try {
+          const res = await axios.get(`${API}/analytics/optimization-progress`);
+          setOptProgress(res.data);
+        } catch (e) { /* silent */ }
+      };
+      fetchProgress();
+      pollInterval = setInterval(fetchProgress, 8000);
+    };
+
+    connectWs();
+    return () => {
+      if (ws) { if (ws._ping) clearInterval(ws._ping); ws.close(); }
+      if (pollInterval) clearInterval(pollInterval);
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+    };
   }, []);
 
   // Sync settings from backend
