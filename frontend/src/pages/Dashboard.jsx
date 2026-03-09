@@ -10,6 +10,7 @@ import { IndicatorPanel } from "@/components/IndicatorPanel";
 import { FearGreedGauge } from "@/components/FearGreedGauge";
 import { PortfolioHeatmap } from "@/components/PortfolioHeatmap";
 import OptimizationReport from "@/components/OptimizationReport";
+import StrategyLeaderboard from "@/components/StrategyLeaderboard";
 import { cn, formatPrice, formatLargeNumber, formatPercentage, getPriceChangeClass } from "@/lib/utils";
 import { 
   RefreshCw, Wifi, WifiOff, Activity, Target, TrendingUp, TrendingDown, 
@@ -370,6 +371,9 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* V4.3: Strategy Leaderboard */}
+      <StrategyLeaderboard />
 
       {/* SUPREME VERDICT CARD - ENHANCED */}
       {supremeVerdict && (

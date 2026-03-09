@@ -5813,6 +5813,99 @@ async def get_optimization_progress():
         "run_count": optimization_cache.get("run_count", 0),
     }
 
+# ==================== V4.3: STRATEGY LEADERBOARD ====================
+
+@api_router.get("/analytics/strategy-leaderboard")
+async def get_strategy_leaderboard():
+    """V4.3: Ranked leaderboard of best ROBUST configs across all 5 assets.
+    Scores: reliability = (windows_passed/3)*40 + min(wr/70,1)*25 + min(pf/2.5,1)*25 + max(0,(20-dd)/20)*10
+    Also includes candle pattern, MA, and VPVR context from optimization results."""
+    leaderboard = []
+    for sym in OPTIMIZATION_SYMBOLS:
+        cfg = optimization_cache.get("best_configs", {}).get(sym)
+        if not cfg:
+            saved = await db.settings.find_one({"type": f"best_config_{sym}"}, {"_id": 0})
+            if saved:
+                cfg = saved
+        # Also check all_results for richer data
+        if not cfg:
+            all_res = optimization_cache.get("all_results", {}).get(sym, [])
+            if all_res:
+                cfg = max(all_res, key=lambda x: x.get("win_rate", 0))
+        # Supplement with optimization_cache win_rates if available
+        cached_wr = optimization_cache.get("win_rates", {}).get(sym, {})
+        if cached_wr and isinstance(cached_wr, dict) and cfg:
+            # Merge in any fields from win_rates cache that might be missing
+            for k in ["win_rate", "profit_factor", "total_pl", "windows_passed", "is_robust", "ev_per_trade", "max_drawdown", "total_trades"]:
+                if k in cached_wr and (k not in cfg or not cfg.get(k)):
+                    cfg[k] = cached_wr[k]
+        if not cfg:
+            leaderboard.append({
+                "rank": 0, "symbol": sym, "status": "PENDING",
+                "win_rate": 0, "profit_factor": 0, "max_drawdown": 0,
+                "total_trades": 0, "ev_per_trade": 0, "total_pl": 0,
+                "windows_passed": 0, "is_robust": False,
+                "reliability_score": 0, "config_name": "—",
+                "timeframe": "1H", "mode": "—",
+                "failure_analysis_reason": "Optimization not yet run",
+                "ma_context": None, "vpvr_context": None,
+            })
+            continue
+
+        wr = cfg.get("win_rate", 0)
+        pf = cfg.get("profit_factor", 0)
+        dd = cfg.get("max_drawdown", 0)
+        wp = cfg.get("windows_passed", 0)
+        is_robust = cfg.get("is_robust", False)
+        ev = cfg.get("ev_per_trade", 0)
+        trades = cfg.get("total_trades", 0)
+        total_pl = cfg.get("total_pl", 0)
+
+        # Reliability Score: composite of robustness, WR, PF, DD
+        r_windows = (wp / 3.0) * 40.0
+        r_wr = min(wr / 70.0, 1.0) * 25.0
+        r_pf = min(pf / 2.5, 1.0) * 25.0
+        r_dd = max(0.0, (20.0 - dd) / 20.0) * 10.0
+        reliability = round(r_windows + r_wr + r_pf + r_dd, 1)
+
+        # Technical context from cached analysis
+        group_bests = optimization_cache.get("group_bests", {}).get(sym, {})
+        window_results = cfg.get("window_results", [])
+
+        leaderboard.append({
+            "rank": 0, "symbol": sym,
+            "status": "ROBUST" if is_robust else f"{wp}/3",
+            "win_rate": round(wr, 1),
+            "profit_factor": round(pf, 2),
+            "max_drawdown": round(dd, 1),
+            "total_trades": trades,
+            "ev_per_trade": round(ev, 2),
+            "total_pl": round(total_pl, 2),
+            "windows_passed": wp,
+            "is_robust": is_robust,
+            "reliability_score": reliability,
+            "config_name": cfg.get("config_name", "—"),
+            "timeframe": "1H",
+            "mode": cfg.get("mode", "partial"),
+            "sl_mult": cfg.get("sl_mult", "—"),
+            "tp_mult": cfg.get("tp_mult", "—"),
+            "sig_threshold": cfg.get("sig_threshold", "—"),
+            "failure_analysis_reason": cfg.get("failure_analysis_reason", ""),
+            "window_results": window_results,
+            "group_bests": {k: v.get("config_name", "—") if v else "—" for k, v in group_bests.items()},
+        })
+
+    # Sort by reliability_score descending
+    leaderboard.sort(key=lambda x: x["reliability_score"], reverse=True)
+    for i, entry in enumerate(leaderboard):
+        entry["rank"] = i + 1
+
+    return {
+        "leaderboard": leaderboard,
+        "updated_at": optimization_cache.get("last_run"),
+        "is_optimizing": optimization_cache.get("is_running", False),
+    }
+
 # ==================== V4.3: TELEGRAM ALERT HISTORY ====================
 
 @api_router.get("/telegram/alert-history")

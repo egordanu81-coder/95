@@ -77,6 +77,7 @@ export default function Backtest() {
     { value: "ETHUSDT",  label: "ETH/USDT" },
     { value: "SOLUSDT",  label: "SOL/USDT" },
     { value: "BNBUSDT",  label: "BNB/USDT" },
+    { value: "ARBUSDT",  label: "ARB/USDT" },
   ];
 
   return (
