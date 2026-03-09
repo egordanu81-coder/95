@@ -1,14 +1,14 @@
 # SMI (Supreme Market Intelligence) V4.3 - Product Requirements Document
 
 ## Original Problem Statement
-Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 windows), Telegram Bot Integration (async), Asset Expansion (SOL, BNB, ARB with Binance global fallback), 24h Automation Loop, and Failure Analysis UI reporting.
+Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 windows), Telegram Bot Integration (async), Asset Expansion (SOL, BNB, ARB with Binance global fallback), 24h Automation Loop, Failure Analysis UI reporting, and real-time optimization progress.
 
 ## Architecture
 - **Backend**: FastAPI (Python) on port 8001 (`/api` prefix)
 - **Frontend**: React with Tailwind CSS on port 3000
 - **Database**: MongoDB (local)
 - **Data Sources**: yfinance (primary), Binance US API, Binance Global API (ARB fallback)
-- **Optimization Engine**: Walk-Forward with 3 non-overlapping 60-day windows
+- **Optimization Engine**: Walk-Forward with 3 non-overlapping 60-day windows, 668 configs
 
 ## Core Requirements (Static)
 1. Multi-asset crypto trading intelligence (BTC, ETH, SOL, BNB, ARB)
@@ -28,44 +28,36 @@ Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 w
 ## What's Been Implemented
 
 ### Session 1: V4.3 Core Upgrade (March 9, 2026)
-- [x] **Robustness Engine**: 3/3 window validation strictly enforced (WR>50%, PF>1.5)
-- [x] **Telegram Bot Integration**: Async with .env priority for TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
-- [x] **Asset Expansion**: ARBUSDT added with Binance global (api.binance.com) fallback
-- [x] **Binance Global Fallback**: `fetch_binance_global_klines()` for ARB-USD when yfinance returns empty
-- [x] **24h Automation Loop**: Stable periodic_optimization_loop running every 24h for all 5 symbols
-- [x] **Failure Analysis**: `failure_analysis_reason` field added to optimization results
-- [x] **Failure Analysis UI**: Concise text next to ROBUST badge (e.g., "Failed at W2: Low PF (1.2 <= 1.5)")
-- [x] **App.js Router**: Restored with all 8 routes
+- [x] Robustness Engine 3/3 window validation
+- [x] Telegram Bot Integration with .env priority
+- [x] Asset Expansion: ARBUSDT with Binance global fallback
+- [x] 24h Automation Loop
+- [x] Failure Analysis UI with concise text
+- [x] App.js Router restored
 
 ### Session 2: Critical Bug Fix + Telegram Discovery (March 9, 2026)
-- [x] **CRITICAL FIX**: Fixed `Cannot read properties of undefined (reading 'toUpperCase')` crash in IndicatorPanel.jsx
-  - Root cause: `getIndicatorStatus()` returned `{label, color}` but component expected `{status, sentiment}`
-  - Fix: Updated utility to return all 4 fields, added optional chaining as safety net
-- [x] **Defensive fixes**: Added optional chaining for `.toUpperCase()` calls in Sentiment.jsx, Macro.jsx
-- [x] **Telegram Chat ID Discovery**: Added DISCOVER button in Settings → Telegram tab
-  - Uses backend `/api/telegram/discover-chat-id` endpoint (calls Telegram `/getUpdates`)
-  - 3-step instructions: Save token → Send /start → Click DISCOVER
-  - Auto-saves discovered chat_id and enables notifications
+- [x] Fixed `toUpperCase` crash in IndicatorPanel.jsx
+- [x] Added Telegram Chat ID Discovery button in Settings
+
+### Session 3: Final Polish (March 9, 2026)
+- [x] **Asset Expansion UI**: SOL/USDT, BNB/USDT, ARB/USDT added to Dashboard symbol selector (5 total)
+- [x] **Optimization Progress Indicator**: Real-time progress bar on Dashboard showing current symbol, config count, per-symbol status badges (BTC/ETH/SOL/BNB/ARB), elapsed time, and overall percentage
+- [x] **Telegram Alert History**: New panel in Settings→Telegram showing last 10 alerts with timestamps, delivery status (DELIVERED/FAILED), and message preview. Backend logs all sent messages to `telegram_alerts` collection.
+- [x] **Failure Analysis in Reports**: `failure_analysis_reason` displayed next to ROBUST badge for all 5 assets in OptimizationReport, including non-robust candidates view
+- [x] Backend endpoints: `/api/analytics/optimization-progress`, `/api/telegram/alert-history`
+- [x] Progress tracking in optimization_cache: current_symbol, configs_scanned, symbols_completed, cycle_start_time
 
 ## Testing Status
-- Backend: 100% - all endpoints functional, live Binance data flowing
-- Frontend: 100% - all 8 routes working, no runtime errors, all components rendering
-- Integration: ARB Binance fallback verified, Telegram discover endpoint working
+- Backend: All V4.3 endpoints functional (optimization-progress, alert-history, discover-chat-id)
+- Frontend: All 8 routes working, 5 symbols in dropdown, progress indicator, alert history panel
+- 3 test iterations passed
 
 ## Prioritized Backlog
-### P0 (Blocking)
-- None
-
-### P1 (High Priority)
-- Add SOL, BNB, ARB to default symbol selector in Settings
-- Add optimization progress indicator on Dashboard
-
-### P2 (Medium Priority)
+### P0 - None
+### P1 (High)
+- Add SOL/BNB/ARB to Backtest Configuration symbol selector
+- Add notification sound for ROBUST 3/3 discoveries
+### P2 (Medium)
 - Multi-timeframe optimization (4H, 1D)
-- Export optimization results to CSV/JSON
-- Parallelized config sweep for faster optimization
-
-## Next Tasks
-1. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to enable notifications
-2. Monitor 24h optimization loop stability
-3. Review ARB-USD data quality from Binance global
+- Export optimization results to CSV
+- Parallelized config sweep
