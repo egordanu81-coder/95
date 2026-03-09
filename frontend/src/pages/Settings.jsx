@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Bell, Monitor, Palette, Shield, Save, Send, CheckCircle2, XCircle } from "lucide-react";
+import { Bell, Monitor, Palette, Shield, Save, Send, CheckCircle2, XCircle, Search, Loader2 } from "lucide-react";
 import axios from "axios";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -41,6 +41,7 @@ export default function Settings() {
   });
   const [telegramLoading, setTelegramLoading] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
+  const [discoveringChatId, setDiscoveringChatId] = useState(false);
 
   useEffect(() => {
     const fetchTelegramConfig = async () => {
@@ -92,6 +93,23 @@ export default function Settings() {
       toast.error(e.response?.data?.detail || "Failed to send test notification");
     } finally {
       setTestingTelegram(false);
+    }
+  };
+
+  const handleDiscoverChatId = async () => {
+    setDiscoveringChatId(true);
+    try {
+      const res = await axios.post(`${API}/telegram/discover-chat-id`);
+      if (res.data.success) {
+        setTelegram(prev => ({ ...prev, chat_id: res.data.chat_id, has_chat_id: true, enabled: true }));
+        toast.success(`Chat ID discovered: ${res.data.chat_id}`);
+      } else {
+        toast.warning(res.data.message || "No messages found. Send /start to your bot on Telegram first.");
+      }
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Failed to discover Chat ID. Make sure the Bot Token is saved first.");
+    } finally {
+      setDiscoveringChatId(false);
     }
   };
 
@@ -235,15 +253,35 @@ export default function Settings() {
 
               <div>
                 <label className="text-sm text-white mb-1 block">Chat ID</label>
-                <p className="text-xs text-[#A1A1AA] mb-2">Your Telegram chat/group ID. Use @userinfobot to find it.</p>
-                <Input
-                  type="text"
-                  placeholder="Enter chat ID..."
-                  value={telegram.chat_id}
-                  onChange={(e) => setTelegram(prev => ({ ...prev, chat_id: e.target.value }))}
-                  className="bg-[#121212] border-[#27272a] text-white font-mono"
-                  data-testid="telegram-chat-id-input"
-                />
+                <p className="text-xs text-[#A1A1AA] mb-2">Your Telegram chat/group ID. Use the Discover button or @userinfobot to find it.</p>
+                <div className="flex gap-2">
+                  <Input
+                    type="text"
+                    placeholder="Enter chat ID..."
+                    value={telegram.chat_id}
+                    onChange={(e) => setTelegram(prev => ({ ...prev, chat_id: e.target.value }))}
+                    className="bg-[#121212] border-[#27272a] text-white font-mono flex-1"
+                    data-testid="telegram-chat-id-input"
+                  />
+                  <Button
+                    onClick={handleDiscoverChatId}
+                    disabled={discoveringChatId || !telegram.bot_token}
+                    variant="outline"
+                    className="border-[#007AFF]/50 text-[#007AFF] hover:bg-[#007AFF]/10 flex items-center gap-1.5 whitespace-nowrap"
+                    data-testid="discover-chat-id-btn"
+                    title="Auto-discover Chat ID via /getUpdates. Send /start to your bot first."
+                  >
+                    {discoveringChatId ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Search className="h-4 w-4" />
+                    )}
+                    {discoveringChatId ? "SCANNING..." : "DISCOVER"}
+                  </Button>
+                </div>
+                <p className="text-[10px] text-[#A1A1AA]/60 mt-1 font-mono">
+                  Step 1: Save your Bot Token above. Step 2: Send /start to your bot on Telegram. Step 3: Click DISCOVER.
+                </p>
               </div>
             </div>
 
@@ -376,7 +414,7 @@ export default function Settings() {
       </div>
 
       <div className="text-center text-xs text-[#A1A1AA] font-mono pt-4 border-t border-[#27272a]">
-        <p>Supreme Market Intelligence v2.0.0</p>
+        <p>Supreme Market Intelligence v4.3.0</p>
         <p className="mt-1">Built with React, FastAPI & TradingView Charts</p>
       </div>
     </div>

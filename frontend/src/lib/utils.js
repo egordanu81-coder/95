@@ -39,11 +39,16 @@ export function getPriceChangeClass(change) {
 }
 
 export function getIndicatorStatus(name, value) {
-  if (value == null) return { label: "N/A", color: "#A1A1AA" };
+  if (value == null) return { label: "N/A", color: "#A1A1AA", status: "N/A", sentiment: "neutral" };
   if (name === "rsi") {
-    if (value > 70) return { label: "Overbought", color: "#FF0055" };
-    if (value < 30) return { label: "Oversold", color: "#00FF94" };
-    return { label: "Neutral", color: "#FFD600" };
+    if (value > 70) return { label: "Overbought", color: "#FF0055", status: "Overbought", sentiment: "bearish" };
+    if (value < 30) return { label: "Oversold", color: "#00FF94", status: "Oversold", sentiment: "bullish" };
+    return { label: "Neutral", color: "#FFD600", status: "Neutral", sentiment: "neutral" };
   }
-  return { label: "Active", color: "#007AFF" };
+  if (name === "macd") {
+    const hist = typeof value === "object" ? value?.histogram : value;
+    if (hist > 0) return { label: "Bullish", color: "#00FF94", status: "Bullish", sentiment: "bullish" };
+    return { label: "Bearish", color: "#FF0055", status: "Bearish", sentiment: "bearish" };
+  }
+  return { label: "Active", color: "#007AFF", status: "Active", sentiment: "neutral" };
 }

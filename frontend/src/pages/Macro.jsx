@@ -306,7 +306,7 @@ export default function Macro() {
                         <div className="flex items-center gap-2 mt-2">
                           <span className="text-[10px] text-[#A1A1AA]">{item.source}</span>
                           <Badge variant="outline" className={cn("text-[10px] border", getImpactColor(item.impact))}>
-                            {item.impact.toUpperCase()}
+                            {(item.impact || "").toUpperCase()}
                           </Badge>
                         </div>
                       </div>

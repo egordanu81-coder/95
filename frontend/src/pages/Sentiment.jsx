@@ -296,12 +296,12 @@ export default function Sentiment() {
                   narrative.trend === "cold" ? "bg-[#007AFF]/20 text-[#007AFF]" :
                   "bg-[#A1A1AA]/20 text-[#A1A1AA]"
                 )}>
-                  {narrative.trend.toUpperCase()}
+                  {(narrative.trend || "").toUpperCase()}
                 </span>
               </div>
               <span className={cn(
                 "text-lg font-mono font-bold",
-                narrative.change.startsWith("+") ? "text-[#00FF94]" : "text-[#FF0055]"
+                narrative.change?.startsWith("+") ? "text-[#00FF94]" : "text-[#FF0055]"
               )}>
                 {narrative.change}
               </span>

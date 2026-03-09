@@ -72,7 +72,7 @@ export const IndicatorPanel = ({ indicators }) => {
               rsiStatus.sentiment === "bearish" ? "bg-[#FF0055]/20 text-[#FF0055]" :
               "bg-[#A1A1AA]/20 text-[#A1A1AA]"
             )}>
-              {rsiStatus.status.toUpperCase()}
+              {(rsiStatus.status || rsiStatus.label || "N/A").toUpperCase()}
             </span>
           </div>
           <div className="relative h-2 bg-[#121212] rounded-none overflow-hidden">
