@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { Bell, Monitor, Palette, Shield, Save, Send, CheckCircle2, XCircle, Search, Loader2 } from "lucide-react";
+import { Bell, Monitor, Palette, Shield, Save, Send, CheckCircle2, XCircle, Search, Loader2, Clock, History } from "lucide-react";
 import axios from "axios";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -42,6 +42,8 @@ export default function Settings() {
   const [telegramLoading, setTelegramLoading] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [discoveringChatId, setDiscoveringChatId] = useState(false);
+  const [alertHistory, setAlertHistory] = useState([]);
+  const [alertHistoryTotal, setAlertHistoryTotal] = useState(0);
 
   useEffect(() => {
     const fetchTelegramConfig = async () => {
@@ -50,7 +52,15 @@ export default function Settings() {
         setTelegram(prev => ({ ...prev, ...res.data }));
       } catch (e) { /* silent */ }
     };
+    const fetchAlertHistory = async () => {
+      try {
+        const res = await axios.get(`${API}/telegram/alert-history`);
+        setAlertHistory(res.data.alerts || []);
+        setAlertHistoryTotal(res.data.total || 0);
+      } catch (e) { /* silent */ }
+    };
     fetchTelegramConfig();
+    fetchAlertHistory();
   }, []);
 
   const handleSave = () => {
@@ -332,6 +342,64 @@ export default function Settings() {
                 {testingTelegram ? "SENDING..." : "SEND TEST"}
               </Button>
             </div>
+          </div>
+
+          {/* V4.3: Telegram Alert History */}
+          <div className="smi-card p-5 space-y-4" data-testid="telegram-alert-history">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-[#FFD600]" />
+                <h3 className="font-mono text-sm font-semibold text-white uppercase tracking-wider">
+                  Alert History
+                </h3>
+              </div>
+              <span className="text-[10px] font-mono text-[#A1A1AA]">
+                {alertHistoryTotal} total sent
+              </span>
+            </div>
+
+            {alertHistory.length === 0 ? (
+              <div className="text-center py-6">
+                <Send className="h-8 w-8 text-[#27272a] mx-auto mb-2" />
+                <p className="text-xs text-[#A1A1AA] font-mono">No alerts sent yet</p>
+                <p className="text-[10px] text-[#A1A1AA]/60 mt-1">
+                  Alerts are sent when a ROBUST 3/3 config is discovered
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[320px] overflow-y-auto">
+                {alertHistory.map((alert, i) => (
+                  <div 
+                    key={i} 
+                    className={cn(
+                      "p-3 border text-xs font-mono",
+                      alert.success 
+                        ? "bg-[#00FF94]/5 border-[#00FF94]/20" 
+                        : "bg-[#FF0055]/5 border-[#FF0055]/20"
+                    )}
+                    data-testid={`alert-history-item-${i}`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className={cn(
+                        "text-[10px] px-1.5 py-0.5",
+                        alert.success ? "bg-[#00FF94]/20 text-[#00FF94]" : "bg-[#FF0055]/20 text-[#FF0055]"
+                      )}>
+                        {alert.success ? "DELIVERED" : "FAILED"}
+                      </span>
+                      <span className="text-[10px] text-[#A1A1AA] flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {alert.timestamp ? new Date(alert.timestamp).toLocaleString() : "—"}
+                      </span>
+                    </div>
+                    <p className="text-[#A1A1AA] whitespace-pre-wrap break-words leading-relaxed" 
+                       style={{ maxHeight: "80px", overflow: "hidden" }}>
+                      {(alert.text || "").replace(/<[^>]*>/g, "").substring(0, 200)}
+                      {(alert.text || "").length > 200 ? "..." : ""}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </TabsContent>
 

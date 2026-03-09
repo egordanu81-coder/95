@@ -249,7 +249,7 @@ async def save_telegram_config():
     )
 
 async def send_telegram_message(text: str):
-    """Send a message via Telegram Bot API"""
+    """Send a message via Telegram Bot API. V4.3: logs to DB for alert history."""
     if not TELEGRAM_CONFIG["enabled"] or not TELEGRAM_CONFIG["bot_token"] or not TELEGRAM_CONFIG["chat_id"]:
         return False
     
@@ -264,7 +264,19 @@ async def send_telegram_message(text: str):
     try:
         async with httpx.AsyncClient(timeout=10.0) as http_client:
             response = await http_client.post(url, json=payload)
-            if response.status_code == 200:
+            success = response.status_code == 200
+            # V4.3: Log alert to DB for history panel
+            alert_doc = {
+                "text": text[:500],
+                "success": success,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "status_code": response.status_code,
+            }
+            try:
+                await db.telegram_alerts.insert_one(alert_doc)
+            except:
+                pass
+            if success:
                 logger.info(f"[TELEGRAM] Message sent successfully")
                 return True
             else:
@@ -4317,6 +4329,13 @@ optimization_cache: Dict = {
     "win_rates": {},      # symbol → current win rate
     "is_running": False,  # optimization in progress flag
     "run_count": 0,       # number of optimization runs completed
+    # V4.3: Real-time progress tracking
+    "current_symbol": None,       # symbol being optimized right now
+    "current_window": 0,          # current window (1, 2, 3)
+    "configs_scanned": 0,         # configs tested so far for current symbol
+    "total_configs": 0,           # total configs to test
+    "symbols_completed": [],      # symbols already done in this cycle
+    "cycle_start_time": None,     # when current cycle started
 }
 
 async def run_backtest_optimize(symbol: str, months: int = 6) -> Dict:
@@ -4423,9 +4442,16 @@ async def run_backtest_optimize(symbol: str, months: int = 6) -> Dict:
     # V4.2: Also track non-robust configs for diagnostic display
     non_robust_candidates = []
 
+    # V4.3: Set progress tracking
+    optimization_cache["current_symbol"] = symbol
+    optimization_cache["total_configs"] = len(BACKTEST_CONFIGS)
+    optimization_cache["configs_scanned"] = 0
+
     for idx_cfg, cfg in enumerate(BACKTEST_CONFIGS):
         if idx_cfg % 30 == 0:
             await asyncio.sleep(0)
+            # V4.3: Update progress
+            optimization_cache["configs_scanned"] = idx_cfg
         try:
             use_mtf = cfg.get("mtf", False)
             if use_mtf and all(x is None for x in mtf_trend_1h):
@@ -5742,6 +5768,60 @@ async def discover_chat_id():
                 return {"success": False, "message": "No messages found. Send /start to @Tradeww_bot on Telegram first."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error: {e}")
+
+# ==================== V4.3: OPTIMIZATION PROGRESS ====================
+
+@api_router.get("/analytics/optimization-progress")
+async def get_optimization_progress():
+    """V4.3: Real-time optimization progress for UI indicator"""
+    is_running = optimization_cache["is_running"]
+    current_sym = optimization_cache.get("current_symbol")
+    configs_scanned = optimization_cache.get("configs_scanned", 0)
+    total_configs = optimization_cache.get("total_configs", 0)
+    symbols_completed = optimization_cache.get("symbols_completed", [])
+    cycle_start = optimization_cache.get("cycle_start_time")
+
+    progress_pct = 0
+    if is_running and total_configs > 0:
+        # Per-symbol progress
+        sym_progress = (configs_scanned / total_configs) * 100
+        # Overall cycle progress (across all 5 symbols)
+        done_count = len(symbols_completed)
+        total_symbols = len(OPTIMIZATION_SYMBOLS)
+        overall_progress = ((done_count + (configs_scanned / max(total_configs, 1))) / total_symbols) * 100
+        progress_pct = round(overall_progress, 1)
+
+    # Elapsed time
+    elapsed_sec = 0
+    if cycle_start:
+        try:
+            start_dt = datetime.fromisoformat(cycle_start) if isinstance(cycle_start, str) else cycle_start
+            elapsed_sec = (datetime.now(timezone.utc) - start_dt).total_seconds()
+        except:
+            pass
+
+    return {
+        "is_running": is_running,
+        "current_symbol": current_sym,
+        "configs_scanned": configs_scanned,
+        "total_configs": total_configs,
+        "symbols_completed": symbols_completed,
+        "symbols_total": OPTIMIZATION_SYMBOLS,
+        "progress_pct": progress_pct,
+        "elapsed_seconds": round(elapsed_sec),
+        "last_run": optimization_cache.get("last_run"),
+        "run_count": optimization_cache.get("run_count", 0),
+    }
+
+# ==================== V4.3: TELEGRAM ALERT HISTORY ====================
+
+@api_router.get("/telegram/alert-history")
+async def get_telegram_alert_history():
+    """V4.3: Return last 10 telegram notifications from DB"""
+    alerts = await db.telegram_alerts.find(
+        {}, {"_id": 0}
+    ).sort("timestamp", -1).limit(10).to_list(10)
+    return {"alerts": alerts, "total": await db.telegram_alerts.count_documents({})}
 
 # ==================== PORTFOLIO HEATMAP DATA ====================
 
@@ -7508,6 +7588,8 @@ async def startup_optimization_task():
     await asyncio.sleep(60)
     logger.info(f"[OPTIMIZE] Startup optimization starting for {len(OPTIMIZATION_SYMBOLS)} symbols...")
     optimization_cache["is_running"] = True
+    optimization_cache["symbols_completed"] = []
+    optimization_cache["cycle_start_time"] = datetime.now(timezone.utc).isoformat()
     cycle_summary = []
     try:
         for sym in OPTIMIZATION_SYMBOLS:
@@ -7529,15 +7611,18 @@ async def startup_optimization_task():
                     "windows_passed": best.get("windows_passed", 0),
                     "is_robust": is_robust,
                 })
+                optimization_cache["symbols_completed"].append(sym)
                 if is_robust:
                     await send_robust_alert(sym, best)
             except Exception as e:
                 logger.error(f"[OPTIMIZE-STARTUP] {sym} error: {e}")
+                optimization_cache["symbols_completed"].append(sym)
         optimization_cache["run_count"] += 1
         logger.info(f"[OPTIMIZE] Startup optimization complete. Run #{optimization_cache['run_count']}")
         await send_optimization_summary_alert(cycle_summary)
     finally:
         optimization_cache["is_running"] = False
+        optimization_cache["current_symbol"] = None
 
 async def periodic_optimization_loop():
     """V4.3: Walk-Forward — run full optimization every 24 hours for all symbols"""
@@ -7550,6 +7635,8 @@ async def periodic_optimization_loop():
                 continue
             logger.info(f"[OPTIMIZE] 24h Walk-Forward scan started ({len(OPTIMIZATION_SYMBOLS)} symbols)...")
             optimization_cache["is_running"] = True
+            optimization_cache["symbols_completed"] = []
+            optimization_cache["cycle_start_time"] = datetime.now(timezone.utc).isoformat()
             cycle_summary = []
             try:
                 for sym in OPTIMIZATION_SYMBOLS:
@@ -7569,15 +7656,18 @@ async def periodic_optimization_loop():
                             "windows_passed": best.get("windows_passed", 0),
                             "is_robust": is_robust,
                         })
+                        optimization_cache["symbols_completed"].append(sym)
                         if is_robust:
                             await send_robust_alert(sym, best)
                     except Exception as e:
                         logger.error(f"[OPTIMIZE-24H] {sym} error: {e}")
+                        optimization_cache["symbols_completed"].append(sym)
                 optimization_cache["run_count"] += 1
                 logger.info(f"[OPTIMIZE] 24h Walk-Forward #{optimization_cache['run_count']} complete")
                 await send_optimization_summary_alert(cycle_summary)
             finally:
                 optimization_cache["is_running"] = False
+                optimization_cache["current_symbol"] = None
         except Exception as e:
             logger.error(f"[OPTIMIZE] Periodic loop error: {e}")
             optimization_cache["is_running"] = False

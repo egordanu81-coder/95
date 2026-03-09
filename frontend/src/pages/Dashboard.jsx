@@ -46,6 +46,7 @@ export default function Dashboard() {
   const [compositeScores, setCompositeScores] = useState({});
   const [strategyPerf, setStrategyPerf] = useState(null);
   const [backtestWinRates, setBacktestWinRates] = useState(null);
+  const [optProgress, setOptProgress] = useState(null);
 
   // Fetch filters status
   useEffect(() => {
@@ -114,6 +115,19 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, []);
 
+  // V4.3: Fetch optimization progress
+  useEffect(() => {
+    const fetchProgress = async () => {
+      try {
+        const res = await axios.get(`${API}/analytics/optimization-progress`);
+        setOptProgress(res.data);
+      } catch (e) { /* silent */ }
+    };
+    fetchProgress();
+    const interval = setInterval(fetchProgress, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Sync settings from backend
   useEffect(() => {
     if (data?.paper_trading?.settings) {
@@ -169,6 +183,9 @@ export default function Dashboard() {
   const symbols = [
     { value: "BTCUSDT", label: "BTC/USDT" },
     { value: "ETHUSDT", label: "ETH/USDT" },
+    { value: "SOLUSDT", label: "SOL/USDT" },
+    { value: "BNBUSDT", label: "BNB/USDT" },
+    { value: "ARBUSDT", label: "ARB/USDT" },
   ];
 
   if (error) {
@@ -297,6 +314,62 @@ export default function Dashboard() {
           showChange={true}
         />
       </div>
+
+      {/* V4.3: Optimization Progress Indicator */}
+      {optProgress?.is_running && (
+        <div className="smi-card p-4 border border-[#007AFF]/30 bg-[#007AFF]/5" data-testid="optimization-progress">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-2 rounded-full bg-[#007AFF] animate-pulse" />
+              <span className="text-xs font-mono font-semibold text-[#007AFF] uppercase tracking-wider">
+                Walk-Forward Optimizer V4.3 Running
+              </span>
+            </div>
+            <span className="text-xs font-mono text-[#A1A1AA]">
+              {optProgress.progress_pct?.toFixed(0)}% complete
+              {optProgress.elapsed_seconds > 0 && (
+                <> &middot; {Math.floor(optProgress.elapsed_seconds / 60)}m elapsed</>
+              )}
+            </span>
+          </div>
+          <div className="w-full bg-[#121212] h-2 mb-2 overflow-hidden">
+            <div 
+              className="h-full bg-gradient-to-r from-[#007AFF] to-[#00FF94] transition-all duration-1000"
+              style={{ width: `${optProgress.progress_pct || 0}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] font-mono text-white">
+                Scanning {optProgress.current_symbol?.replace("USDT", "/USD") || "..."}
+              </span>
+              <span className="text-[10px] font-mono text-[#A1A1AA]">
+                &middot; Config {optProgress.configs_scanned}/{optProgress.total_configs}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              {(optProgress.symbols_total || []).map((sym) => {
+                const done = (optProgress.symbols_completed || []).includes(sym);
+                const active = optProgress.current_symbol === sym;
+                return (
+                  <span
+                    key={sym}
+                    className={cn(
+                      "text-[9px] font-mono px-1.5 py-0.5",
+                      done ? "bg-[#00FF94]/20 text-[#00FF94]" :
+                      active ? "bg-[#007AFF]/20 text-[#007AFF] animate-pulse" :
+                      "bg-[#27272a] text-[#A1A1AA]"
+                    )}
+                    data-testid={`opt-symbol-${sym}`}
+                  >
+                    {sym.replace("USDT", "")}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* SUPREME VERDICT CARD - ENHANCED */}
       {supremeVerdict && (
