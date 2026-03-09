@@ -5815,11 +5815,20 @@ async def get_optimization_progress():
 
 # ==================== V4.3: STRATEGY LEADERBOARD ====================
 
+_leaderboard_cache = {"data": None, "updated_at": None}
+
 @api_router.get("/analytics/strategy-leaderboard")
 async def get_strategy_leaderboard():
     """V4.3: Ranked leaderboard of best ROBUST configs across all 5 assets.
-    Scores: reliability = (windows_passed/3)*40 + min(wr/70,1)*25 + min(pf/2.5,1)*25 + max(0,(20-dd)/20)*10
-    Also includes candle pattern, MA, and VPVR context from optimization results."""
+    Uses in-memory cache to avoid DB queries during heavy optimization.
+    Scores: reliability = (windows_passed/3)*40 + min(wr/70,1)*25 + min(pf/2.5,1)*25 + max(0,(20-dd)/20)*10"""
+    # Return cached version if optimization is running and we have data
+    if (optimization_cache.get("is_running") and _leaderboard_cache["data"]
+            and _leaderboard_cache["data"].get("leaderboard")):
+        cached = _leaderboard_cache["data"].copy()
+        cached["is_optimizing"] = True
+        return cached
+
     leaderboard = []
     for sym in OPTIMIZATION_SYMBOLS:
         cfg = optimization_cache.get("best_configs", {}).get(sym)
@@ -5900,21 +5909,28 @@ async def get_strategy_leaderboard():
     for i, entry in enumerate(leaderboard):
         entry["rank"] = i + 1
 
-    return {
+    result = {
         "leaderboard": leaderboard,
         "updated_at": optimization_cache.get("last_run"),
         "is_optimizing": optimization_cache.get("is_running", False),
     }
+    # Cache for fast serving during optimization
+    _leaderboard_cache["data"] = result
+    _leaderboard_cache["updated_at"] = datetime.now(timezone.utc).isoformat()
+    return result
 
 # ==================== V4.3: TELEGRAM ALERT HISTORY ====================
 
 @api_router.get("/telegram/alert-history")
 async def get_telegram_alert_history():
     """V4.3: Return last 10 telegram notifications from DB"""
-    alerts = await db.telegram_alerts.find(
-        {}, {"_id": 0}
-    ).sort("timestamp", -1).limit(10).to_list(10)
-    return {"alerts": alerts, "total": await db.telegram_alerts.count_documents({})}
+    try:
+        alerts = await db.telegram_alerts.find(
+            {}, {"_id": 0}
+        ).sort("timestamp", -1).limit(10).to_list(10)
+        return {"alerts": alerts, "total": await db.telegram_alerts.count_documents({})}
+    except Exception:
+        return {"alerts": [], "total": 0}
 
 # ==================== PORTFOLIO HEATMAP DATA ====================
 

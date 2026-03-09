@@ -1,7 +1,7 @@
 # SMI (Supreme Market Intelligence) V4.3 - Product Requirements Document
 
 ## Original Problem Statement
-Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 windows), Telegram Bot Integration (async), Asset Expansion (SOL, BNB, ARB with Binance global fallback), 24h Automation Loop, Failure Analysis UI reporting, and real-time optimization progress.
+Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 windows), Telegram Bot Integration, Asset Expansion (SOL, BNB, ARB with Binance global fallback), 24h Automation Loop, Failure Analysis UI, Strategy Leaderboard, and auditory notifications.
 
 ## Architecture
 - **Backend**: FastAPI (Python) on port 8001 (`/api` prefix)
@@ -10,54 +10,52 @@ Upgrade SMI trading application from V4.2 to V4.3 with: Robustness Engine (3/3 w
 - **Data Sources**: yfinance (primary), Binance US API, Binance Global API (ARB fallback)
 - **Optimization Engine**: Walk-Forward with 3 non-overlapping 60-day windows, 668 configs
 
-## Core Requirements (Static)
-1. Multi-asset crypto trading intelligence (BTC, ETH, SOL, BNB, ARB)
-2. Real-time price charts (TradingView lightweight-charts)
-3. Walk-Forward Optimizer V4.3 with 668 config permutations
-4. Robustness validation: WR > 50% AND PF > 1.5 in all 3 windows
-5. Paper Trading with auto-trade based on adaptive confidence threshold
-6. Signal generation with multi-indicator analysis
-7. Telegram notifications for ROBUST configurations
-8. 24h periodic optimization loop for all 5 symbols
-
-## User Personas
-- **Quantitative Trader**: Uses Walk-Forward Optimizer, reviews robustness reports
-- **Active Trader**: Monitors dashboard, uses paper trading, checks signals
-- **Analyst**: Reviews technical analysis, sentiment, macro economic data
-
 ## What's Been Implemented
 
 ### Session 1: V4.3 Core Upgrade (March 9, 2026)
-- [x] Robustness Engine 3/3 window validation
+- [x] Robustness Engine 3/3 window validation (WR>50%, PF>1.5)
 - [x] Telegram Bot Integration with .env priority
 - [x] Asset Expansion: ARBUSDT with Binance global fallback
-- [x] 24h Automation Loop
-- [x] Failure Analysis UI with concise text
-- [x] App.js Router restored
+- [x] 24h Automation Loop for 5 symbols
+- [x] Failure Analysis: `failure_analysis_reason` field + UI display
+- [x] App.js Router restored (8 routes)
 
 ### Session 2: Critical Bug Fix + Telegram Discovery (March 9, 2026)
-- [x] Fixed `toUpperCase` crash in IndicatorPanel.jsx
-- [x] Added Telegram Chat ID Discovery button in Settings
+- [x] Fixed `toUpperCase` crash in IndicatorPanel/Sentiment/Macro
+- [x] Added Telegram Chat ID Discovery button (DISCOVER via /getUpdates)
 
 ### Session 3: Final Polish (March 9, 2026)
-- [x] **Asset Expansion UI**: SOL/USDT, BNB/USDT, ARB/USDT added to Dashboard symbol selector (5 total)
-- [x] **Optimization Progress Indicator**: Real-time progress bar on Dashboard showing current symbol, config count, per-symbol status badges (BTC/ETH/SOL/BNB/ARB), elapsed time, and overall percentage
-- [x] **Telegram Alert History**: New panel in Settings→Telegram showing last 10 alerts with timestamps, delivery status (DELIVERED/FAILED), and message preview. Backend logs all sent messages to `telegram_alerts` collection.
-- [x] **Failure Analysis in Reports**: `failure_analysis_reason` displayed next to ROBUST badge for all 5 assets in OptimizationReport, including non-robust candidates view
-- [x] Backend endpoints: `/api/analytics/optimization-progress`, `/api/telegram/alert-history`
-- [x] Progress tracking in optimization_cache: current_symbol, configs_scanned, symbols_completed, cycle_start_time
+- [x] SOL/BNB/ARB added to Dashboard symbol selector (5 total)
+- [x] Optimization Progress Indicator on Dashboard (real-time)
+- [x] Telegram Alert History panel in Settings (last 10 alerts)
+- [x] Backend endpoints: optimization-progress, alert-history
 
-## Testing Status
-- Backend: All V4.3 endpoints functional (optimization-progress, alert-history, discover-chat-id)
-- Frontend: All 8 routes working, 5 symbols in dropdown, progress indicator, alert history panel
-- 3 test iterations passed
+### Session 4: Strategic Advantage (March 9, 2026)
+- [x] **ARB in Backtest**: Added ARB/USDT to Backtest Configuration symbol selector
+- [x] **Strategy Leaderboard**: Ranked table on Dashboard comparing all 5 assets
+  - Columns: Rank, Asset, Status, Windows (dot indicators), WR%, PF, EV/Trade, Max DD, P/L, Trades, Reliability Score
+  - Reliability = Windows(40%) + WR(25%) + PF(25%) + DD(10%)
+  - Rank icons: Crown (#1), Medal (#2), Award (#3)
+  - Failure Analysis section at bottom for non-robust entries
+  - Technical reference footer: "MA + VPVR + Candle Patterns"
+- [x] **Auditory Notifications**: Web Audio API chime (C5→E5→G5 rising) on ROBUST 3/3 discovery
+  - Sound toggle button with localStorage persistence
+  - Also triggers toast notification
+- [x] **Performance Fix**: Leaderboard caching during optimization to prevent timeouts
+- [x] **Telegram Alert History**: Error-resilient endpoint with try/catch
+
+## Testing Status (4 iterations, all passed)
+- Iteration 1: Core V4.3 backend/frontend verified
+- Iteration 2: Bug fix + Telegram discovery verified  
+- Iteration 3: Progress indicator + alert history verified
+- Iteration 4: Leaderboard + 5-symbol Backtest verified
 
 ## Prioritized Backlog
-### P0 - None
 ### P1 (High)
-- Add SOL/BNB/ARB to Backtest Configuration symbol selector
-- Add notification sound for ROBUST 3/3 discoveries
+- Run full Walk-Forward optimization to populate all leaderboard fields (PF, DD, trades)
+- Add WebSocket for real-time leaderboard updates during optimization
+
 ### P2 (Medium)
 - Multi-timeframe optimization (4H, 1D)
-- Export optimization results to CSV
-- Parallelized config sweep
+- Export leaderboard + optimization results to CSV/JSON
+- Desktop push notifications (via Notification API) alongside sound
